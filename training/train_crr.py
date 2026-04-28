@@ -95,16 +95,23 @@ def train_crr(
     """
     from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
-    # Resolve device
+    # Resolve device (CUDA → MPS → CPU)
     if device == "auto":
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        if torch.cuda.is_available():
+            device = "cuda"
+        elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            device = "mps"
+        else:
+            device = "cpu"
+
+    use_amp = "cuda" in device  # AMP only supported on CUDA
 
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
 
     logger.info(
-        "Training CRR: model={}, lr={}, batch={}, epochs={}, device={}",
-        model_name, lr, batch_size, epochs, device,
+        "Training CRR: model={}, lr={}, batch={}, epochs={}, device={}, amp={}",
+        model_name, lr, batch_size, epochs, device, use_amp,
     )
 
     # Load tokenizer and model
@@ -133,6 +140,9 @@ def train_crr(
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     criterion = torch.nn.BCEWithLogitsLoss()
 
+    # Mixed-precision scaler for CUDA training
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+
     # Training loop
     best_val_loss = float("inf")
 
@@ -147,12 +157,17 @@ def train_crr(
             labels = batch["labels"].to(device)
 
             optimizer.zero_grad()
-            outputs = model(input_ids=input_ids, attention_mask=attention_mask)
-            logits = outputs.logits.squeeze(-1)
-            loss = criterion(logits, labels)
-            loss.backward()
+
+            with torch.amp.autocast(device_type="cuda", enabled=use_amp):
+                outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+                logits = outputs.logits.squeeze(-1)
+                loss = criterion(logits, labels)
+
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
+            scaler.step(optimizer)
+            scaler.update()
 
             total_loss += loss.item()
             num_batches += 1
@@ -171,9 +186,11 @@ def train_crr(
                 attention_mask = batch["attention_mask"].to(device)
                 labels = batch["labels"].to(device)
 
-                outputs = model(input_ids=input_ids, attention_mask=attention_mask)
-                logits = outputs.logits.squeeze(-1)
-                loss = criterion(logits, labels)
+                with torch.amp.autocast(device_type="cuda", enabled=use_amp):
+                    outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+                    logits = outputs.logits.squeeze(-1)
+                    loss = criterion(logits, labels)
+
                 val_loss += loss.item()
 
                 preds = (torch.sigmoid(logits) > 0.5).float()

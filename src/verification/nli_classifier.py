@@ -82,14 +82,19 @@ class NLIClassifier:
             return
 
         from transformers import AutoTokenizer, AutoModelForSequenceClassification
+        from src.device_utils import optimal_dtype
 
         logger.info("Loading NLI classifier: {} on {}", self.model_name, self.device)
         self._tokenizer = AutoTokenizer.from_pretrained(self.model_name)
+
+        dtype = optimal_dtype(self.device)
         self._model = AutoModelForSequenceClassification.from_pretrained(
-            self.model_name
+            self.model_name,
+            torch_dtype=dtype,
         )
         self._model.to(self.device)
         self._model.eval()
+        logger.info("NLI classifier loaded (dtype={})", dtype)
 
     def classify(
         self,
@@ -122,7 +127,9 @@ class NLIClassifier:
             padding=True,
         ).to(self.device)
 
-        with torch.no_grad():
+        # Use mixed-precision autocast on CUDA for faster inference
+        autocast_device = "cuda" if "cuda" in str(self.device) else "cpu"
+        with torch.no_grad(), torch.amp.autocast(device_type=autocast_device, enabled="cuda" in str(self.device)):
             outputs = self._model(**inputs)
             logits = outputs.logits
             probs = torch.softmax(logits, dim=-1)[0]

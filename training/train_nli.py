@@ -151,15 +151,23 @@ def train_nli(
     """
     from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
+    # Resolve device (CUDA → MPS → CPU)
     if device == "auto":
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        if torch.cuda.is_available():
+            device = "cuda"
+        elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            device = "mps"
+        else:
+            device = "cpu"
+
+    use_amp = "cuda" in device  # AMP only supported on CUDA
 
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
 
     logger.info(
-        "Training NLI: model={}, lr={}, batch={}, epochs={}, device={}",
-        model_name, lr, batch_size, epochs, device,
+        "Training NLI: model={}, lr={}, batch={}, epochs={}, device={}, amp={}",
+        model_name, lr, batch_size, epochs, device, use_amp,
     )
 
     # Load tokenizer and model
@@ -201,6 +209,9 @@ def train_nli(
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     criterion = torch.nn.CrossEntropyLoss()
 
+    # Mixed-precision scaler for CUDA training
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+
     best_val_acc = 0.0
 
     for epoch in range(epochs):
@@ -214,11 +225,16 @@ def train_nli(
             labels = batch["labels"].to(device)
 
             optimizer.zero_grad()
-            outputs = model(input_ids=input_ids, attention_mask=attention_mask)
-            loss = criterion(outputs.logits, labels)
-            loss.backward()
+
+            with torch.amp.autocast(device_type="cuda", enabled=use_amp):
+                outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+                loss = criterion(outputs.logits, labels)
+
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
+            scaler.step(optimizer)
+            scaler.update()
 
             total_loss += loss.item()
             num_batches += 1
@@ -236,7 +252,9 @@ def train_nli(
                 attention_mask = batch["attention_mask"].to(device)
                 labels = batch["labels"].to(device)
 
-                outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+                with torch.amp.autocast(device_type="cuda", enabled=use_amp):
+                    outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+
                 preds = outputs.logits.argmax(dim=-1)
                 val_correct += (preds == labels).sum().item()
                 val_total += labels.size(0)

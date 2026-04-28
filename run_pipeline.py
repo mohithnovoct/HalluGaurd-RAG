@@ -42,6 +42,10 @@ def ingest_documents(directory: str, domain: str = None, recreate: bool = False)
 
     logger.info("═══ M1: Document Ingestion ═══")
 
+    # Log GPU diagnostics
+    from src.device_utils import log_device_diagnostics
+    log_device_diagnostics()
+
     # Step 1: Load documents
     documents = load_directory(directory, domain=domain)
     logger.info("Loaded {} documents", len(documents))
@@ -108,8 +112,12 @@ def query_pipeline(
     from src.generation.provenance_tracker import ProvenanceTracker
     from src.verification.self_repair import SelfRepairLoop
     from src.config import settings
+    from src.device_utils import log_device_diagnostics, clear_gpu_cache, gpu_memory_summary
 
     start = time.time()
+
+    # Log GPU diagnostics at pipeline start
+    log_device_diagnostics()
 
     # ── M2: Two-Stage Retrieval ─────────────────────────────────────────
     logger.info("═══ M2: Retrieval ═══")
@@ -132,6 +140,11 @@ def query_pipeline(
     ]
 
     # ── M3: Constrained Generation ──────────────────────────────────────
+    # Free GPU memory from retrieval/reranking models before loading LLM
+    clear_gpu_cache()
+    mem = gpu_memory_summary()
+    if mem:
+        logger.debug("GPU memory before generation: {}", mem)
     logger.info("═══ M3: Generation (CDSA={}) ═══", enable_cdsa)
     llm = LLMWrapper()
 
@@ -158,6 +171,11 @@ def query_pipeline(
 
     # ── M4: Claim Verification & Repair ─────────────────────────────────
     if enable_verification and passage_dicts:
+        # Free GPU memory from generation before loading verification models
+        clear_gpu_cache()
+        mem = gpu_memory_summary()
+        if mem:
+            logger.debug("GPU memory before verification: {}", mem)
         logger.info("═══ M4: Verification & Repair ═══")
         repair_loop = SelfRepairLoop(llm_wrapper=llm)
         report = repair_loop.verify_and_repair(
@@ -170,6 +188,9 @@ def query_pipeline(
             "Verification: {}/{} entailed, {} repaired",
             report.entailed_count, report.total_claims, report.repaired_count,
         )
+
+    # Final GPU cleanup
+    clear_gpu_cache()
 
     elapsed = (time.time() - start) * 1000
     logger.info("Pipeline completed in {:.0f}ms", elapsed)
@@ -224,6 +245,10 @@ Examples:
   python run_pipeline.py eval --dataset halueval
         """,
     )
+    parser.add_argument(
+        "--device", type=str, default=None,
+        help="Force device (cuda, cpu, mps). Defaults to auto-detect.",
+    )
     subparsers = parser.add_subparsers(dest="command", help="Command to run")
 
     # Ingest command
@@ -252,6 +277,12 @@ Examples:
     eval_parser.add_argument("--output-dir", type=str, default="eval/results")
 
     args = parser.parse_args()
+
+    # Apply device override if provided
+    if args.device:
+        from src.config import settings
+        settings.models.device = args.device
+        logger.info("Device overridden to: {}", args.device)
 
     if args.command == "ingest":
         ingest_documents(args.directory, args.domain, args.recreate)

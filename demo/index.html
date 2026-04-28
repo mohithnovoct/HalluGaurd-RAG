@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HalluGuard-RAG — Demo</title>
+<meta name="description" content="Interactive demo for HalluGuard-RAG hallucination-resistant QA system">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0b0e17;--surface:rgba(255,255,255,.04);--glass:rgba(255,255,255,.06);
+  --border:rgba(255,255,255,.08);--text:#e2e8f0;--text-dim:#94a3b8;
+  --accent:#6366f1;--accent-g:linear-gradient(135deg,#6366f1,#8b5cf6);
+  --green:#22c55e;--amber:#f59e0b;--red:#ef4444;--radius:14px;
+}
+html{font-family:'Inter',system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+body{display:flex;flex-direction:column;min-height:100vh}
+a{color:var(--accent);text-decoration:none}
+
+/* ── header ─────────────────────────────────── */
+header{display:flex;align-items:center;justify-content:space-between;padding:18px 32px;
+  border-bottom:1px solid var(--border);backdrop-filter:blur(12px);position:sticky;top:0;z-index:50;background:rgba(11,14,23,.8)}
+.logo{font-weight:700;font-size:1.25rem;background:var(--accent-g);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.logo span{font-weight:400;-webkit-text-fill-color:var(--text-dim);font-size:.85rem;margin-left:6px}
+#health-dot{width:10px;height:10px;border-radius:50%;background:#444;display:inline-block;margin-right:6px;transition:background .3s}
+#health-label{font-size:.82rem;color:var(--text-dim)}
+
+/* ── layout ─────────────────────────────────── */
+.container{max-width:960px;width:100%;margin:0 auto;padding:32px 20px;flex:1}
+
+/* tabs */
+.tabs{display:flex;gap:4px;margin-bottom:28px}
+.tab-btn{padding:10px 22px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text-dim);
+  font-size:.88rem;font-weight:500;cursor:pointer;transition:all .25s}
+.tab-btn.active{background:var(--accent-g);color:#fff;border-color:transparent}
+
+.panel{display:none}.panel.active{display:block}
+
+/* cards */
+.card{background:var(--glass);border:1px solid var(--border);border-radius:var(--radius);padding:24px;margin-bottom:20px;
+  backdrop-filter:blur(16px);transition:border-color .3s}
+.card:hover{border-color:rgba(99,102,241,.3)}
+.card h3{font-size:.95rem;font-weight:600;margin-bottom:14px;color:var(--text)}
+
+/* inputs */
+textarea,input[type=text],input[type=number],select{width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--border);
+  background:var(--surface);color:var(--text);font-family:inherit;font-size:.9rem;resize:vertical;transition:border .2s}
+textarea:focus,input:focus,select:focus{outline:none;border-color:var(--accent)}
+label{display:block;font-size:.8rem;color:var(--text-dim);margin-bottom:6px;font-weight:500}
+.field{margin-bottom:16px}
+.row{display:flex;gap:14px;flex-wrap:wrap}
+.row .field{flex:1;min-width:140px}
+
+/* toggles */
+.toggle-row{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.switch{position:relative;width:40px;height:22px}
+.switch input{opacity:0;width:0;height:0}
+.slider{position:absolute;inset:0;background:#334155;border-radius:22px;cursor:pointer;transition:.3s}
+.slider::before{content:'';position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.3s}
+.switch input:checked+.slider{background:var(--accent)}
+.switch input:checked+.slider::before{transform:translateX(18px)}
+.toggle-label{font-size:.84rem;color:var(--text-dim)}
+
+/* button */
+.btn{padding:12px 28px;border:none;border-radius:10px;font-family:inherit;font-weight:600;font-size:.92rem;cursor:pointer;
+  background:var(--accent-g);color:#fff;transition:opacity .2s,transform .15s;display:inline-flex;align-items:center;gap:8px}
+.btn:hover{opacity:.9;transform:translateY(-1px)}.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.btn-outline{background:transparent;border:1px solid var(--border);color:var(--text-dim)}
+
+/* spinner */
+.spinner{width:18px;height:18px;border:2px solid transparent;border-top-color:#fff;border-radius:50%;animation:spin .6s linear infinite;display:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ── result sections ────────────────────────── */
+#result-area{display:none}
+.answer-box{background:rgba(99,102,241,.08);border:1px solid rgba(99,102,241,.2);border-radius:var(--radius);padding:20px;
+  line-height:1.7;font-size:.95rem;white-space:pre-wrap}
+
+.badge{display:inline-block;padding:4px 12px;border-radius:20px;font-size:.75rem;font-weight:600;text-transform:uppercase}
+.badge-low{background:rgba(34,197,94,.15);color:var(--green)}
+.badge-medium{background:rgba(245,158,11,.15);color:var(--amber)}
+.badge-high{background:rgba(239,68,68,.15);color:var(--red)}
+
+.stat-row{display:flex;gap:14px;flex-wrap:wrap;margin:16px 0}
+.stat{flex:1;min-width:120px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;text-align:center}
+.stat-val{font-size:1.4rem;font-weight:700;background:var(--accent-g);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stat-lbl{font-size:.72rem;color:var(--text-dim);margin-top:4px;text-transform:uppercase;letter-spacing:.5px}
+
+/* claims */
+.claim-card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:10px}
+.claim-label{font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.claim-text{font-size:.88rem;line-height:1.5}
+
+/* sources */
+.source-item{padding:12px;border-left:3px solid var(--accent);background:var(--surface);border-radius:0 10px 10px 0;margin-bottom:10px;font-size:.85rem;line-height:1.6}
+.source-meta{font-size:.72rem;color:var(--text-dim);margin-top:6px}
+
+/* ingest result */
+#ingest-result{display:none}
+
+/* footer */
+footer{text-align:center;padding:20px;font-size:.75rem;color:var(--text-dim);border-top:1px solid var(--border)}
+
+/* progress bar */
+.progress-wrap{height:3px;background:var(--surface);border-radius:3px;overflow:hidden;margin-bottom:20px;display:none}
+.progress-bar{height:100%;width:0;background:var(--accent-g);border-radius:3px;animation:indeterminate 1.4s ease infinite}
+@keyframes indeterminate{0%{width:0;margin-left:0}50%{width:60%}100%{width:0;margin-left:100%}}
+
+@media(max-width:600px){.container{padding:18px 12px}header{padding:14px 16px}.row{flex-direction:column}}
+</style>
+</head>
+<body>
+
+<!-- ── Header ──────────────────────────────── -->
+<header>
+  <div class="logo">HalluGuard<span> RAG Demo</span></div>
+  <div style="display:flex;align-items:center;gap:6px"><span id="health-dot"></span><span id="health-label">Checking…</span></div>
+</header>
+
+<div class="container">
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="query" id="tab-query">Ask a Question</button>
+    <button class="tab-btn" data-tab="ingest" id="tab-ingest">Ingest Documents</button>
+  </div>
+
+  <!-- ═══ Query Panel ═══ -->
+  <div class="panel active" id="panel-query">
+    <div class="card">
+      <div class="field">
+        <label for="question">Your Question</label>
+        <textarea id="question" rows="3" placeholder="e.g. What are the side effects of metformin?"></textarea>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="domain">Domain Filter</label>
+          <select id="domain"><option value="">All</option><option value="general">General</option><option value="regulatory">Regulatory</option><option value="scientific">Scientific</option></select>
+        </div>
+        <div class="field">
+          <label for="max-src">Max Sources</label>
+          <input type="number" id="max-src" value="5" min="1" max="20">
+        </div>
+      </div>
+      <div class="toggle-row">
+        <label class="switch"><input type="checkbox" id="cdsa-toggle" checked><span class="slider"></span></label>
+        <span class="toggle-label">CDSA (Source Anchoring)</span>
+      </div>
+      <div class="toggle-row">
+        <label class="switch"><input type="checkbox" id="verify-toggle" checked><span class="slider"></span></label>
+        <span class="toggle-label">Claim Verification &amp; Self-Repair</span>
+      </div>
+      <button class="btn" id="btn-query" style="margin-top:6px"><span class="spinner" id="q-spin"></span>Submit Query</button>
+    </div>
+
+    <div class="progress-wrap" id="q-progress"><div class="progress-bar"></div></div>
+
+    <!-- Result -->
+    <div id="result-area">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <h3 style="margin:0">Answer</h3>
+          <div><span id="risk-badge" class="badge badge-low">LOW RISK</span></div>
+        </div>
+        <div class="answer-box" id="answer-text"></div>
+        <div class="stat-row">
+          <div class="stat"><div class="stat-val" id="s-conf">—</div><div class="stat-lbl">Confidence</div></div>
+          <div class="stat"><div class="stat-val" id="s-time">—</div><div class="stat-lbl">Latency</div></div>
+          <div class="stat"><div class="stat-val" id="s-src">—</div><div class="stat-lbl">Sources</div></div>
+          <div class="stat"><div class="stat-val" id="s-claims">—</div><div class="stat-lbl">Claims</div></div>
+        </div>
+      </div>
+
+      <!-- Claims -->
+      <div class="card" id="claims-card" style="display:none">
+        <h3>Claim Verifications</h3>
+        <div id="claims-list"></div>
+      </div>
+
+      <!-- Provenance -->
+      <div class="card" id="prov-card" style="display:none">
+        <h3>Provenance</h3>
+        <div class="stat-row" id="prov-stats"></div>
+      </div>
+
+      <!-- Sources -->
+      <div class="card" id="sources-card" style="display:none">
+        <h3>Retrieved Sources</h3>
+        <div id="sources-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ Ingest Panel ═══ -->
+  <div class="panel" id="panel-ingest">
+    <div class="card">
+      <div class="field">
+        <label for="ingest-dir">Directory Path</label>
+        <input type="text" id="ingest-dir" placeholder="/absolute/path/to/documents">
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="ingest-domain">Domain Tag</label>
+          <select id="ingest-domain"><option value="">Auto</option><option value="general">General</option><option value="regulatory">Regulatory</option><option value="scientific">Scientific</option></select>
+        </div>
+      </div>
+      <div class="toggle-row">
+        <label class="switch"><input type="checkbox" id="recreate-toggle"><span class="slider"></span></label>
+        <span class="toggle-label">Recreate Collection</span>
+      </div>
+      <button class="btn" id="btn-ingest" style="margin-top:6px"><span class="spinner" id="i-spin"></span>Start Ingestion</button>
+    </div>
+    <div class="progress-wrap" id="i-progress"><div class="progress-bar"></div></div>
+    <div id="ingest-result" class="card">
+      <h3>Ingestion Result</h3>
+      <div class="stat-row" id="ingest-stats"></div>
+    </div>
+  </div>
+</div>
+
+<footer>HalluGuard-RAG &copy; 2026 — Hallucination-Resistant Retrieval-Augmented Generation</footer>
+
+<script>
+const API = window.location.protocol === 'file:' ? 'http://localhost:8000' : '';
+
+/* ── Tabs ────────────────────────────────── */
+document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.tab-btn').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  b.classList.add('active');
+  document.getElementById('panel-' + b.dataset.tab).classList.add('active');
+}));
+
+/* ── Health ───────────────────────────────── */
+async function checkHealth() {
+  try {
+    const r = await fetch(API + '/health');
+    if (!r.ok) throw 0;
+    const d = await r.json();
+    document.getElementById('health-dot').style.background = '#22c55e';
+    document.getElementById('health-label').textContent = 'API Online — v' + d.version;
+  } catch {
+    document.getElementById('health-dot').style.background = '#ef4444';
+    document.getElementById('health-label').textContent = 'API Offline';
+  }
+}
+checkHealth(); setInterval(checkHealth, 15000);
+
+/* ── Helpers ──────────────────────────────── */
+function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+function riskBadge(risk) {
+  const el = document.getElementById('risk-badge');
+  el.textContent = risk.toUpperCase() + ' RISK';
+  el.className = 'badge badge-' + risk;
+}
+
+function nliColor(label) {
+  if (label === 'ENTAILED') return 'var(--green)';
+  if (label === 'CONTRADICTED') return 'var(--red)';
+  return 'var(--amber)';
+}
+
+/* ── Query ────────────────────────────────── */
+document.getElementById('btn-query').addEventListener('click', async () => {
+  const q = document.getElementById('question').value.trim();
+  if (!q) return;
+
+  const btn = document.getElementById('btn-query');
+  const spin = document.getElementById('q-spin');
+  const prog = document.getElementById('q-progress');
+  btn.disabled = true; spin.style.display = 'inline-block'; prog.style.display = 'block';
+  document.getElementById('result-area').style.display = 'none';
+
+  const body = {
+    question: q,
+    domain_filter: document.getElementById('domain').value || null,
+    enable_cdsa: document.getElementById('cdsa-toggle').checked,
+    enable_verification: document.getElementById('verify-toggle').checked,
+    max_sources: parseInt(document.getElementById('max-src').value) || 5,
+  };
+
+  try {
+    const r = await fetch(API + '/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || r.statusText); }
+    const d = await r.json();
+    renderResult(d);
+  } catch (err) {
+    alert('Query failed: ' + err.message);
+  } finally {
+    btn.disabled = false; spin.style.display = 'none'; prog.style.display = 'none';
+  }
+});
+
+function renderResult(d) {
+  document.getElementById('result-area').style.display = 'block';
+  document.getElementById('answer-text').textContent = d.answer;
+  riskBadge(d.hallucination_risk);
+  document.getElementById('s-conf').textContent = (d.confidence_score * 100).toFixed(1) + '%';
+  document.getElementById('s-time').textContent = (d.processing_time_ms / 1000).toFixed(2) + 's';
+  document.getElementById('s-src').textContent = d.sources.length;
+  document.getElementById('s-claims').textContent = d.claim_verifications.length;
+
+  // Claims
+  const cc = document.getElementById('claims-card');
+  const cl = document.getElementById('claims-list');
+  cl.innerHTML = '';
+  if (d.claim_verifications.length) {
+    cc.style.display = 'block';
+    d.claim_verifications.forEach(c => {
+      cl.innerHTML += `<div class="claim-card">
+        <div class="claim-label" style="color:${nliColor(c.nli_label)}">${c.nli_label}${c.was_repaired ? ' · REPAIRED' : ''}</div>
+        <div class="claim-text">${esc(c.final_claim)}</div>
+        ${c.was_repaired ? `<div style="font-size:.78rem;color:var(--text-dim);margin-top:4px">Original: ${esc(c.original_claim)}</div>` : ''}
+      </div>`;
+    });
+  } else { cc.style.display = 'none'; }
+
+  // Provenance
+  const pc = document.getElementById('prov-card');
+  const ps = document.getElementById('prov-stats');
+  if (d.provenance) {
+    pc.style.display = 'block';
+    const p = d.provenance;
+    ps.innerHTML = `
+      <div class="stat"><div class="stat-val">${(p.source_grounding_score*100).toFixed(1)}%</div><div class="stat-lbl">Grounded</div></div>
+      <div class="stat"><div class="stat-val">${p.grounded_tokens}</div><div class="stat-lbl">Grounded Tok</div></div>
+      <div class="stat"><div class="stat-val">${p.parametric_tokens}</div><div class="stat-lbl">Parametric Tok</div></div>
+      <div class="stat"><div class="stat-val">${p.total_tokens}</div><div class="stat-lbl">Total Tok</div></div>`;
+  } else { pc.style.display = 'none'; }
+
+  // Sources
+  const sc = document.getElementById('sources-card');
+  const sl = document.getElementById('sources-list');
+  sl.innerHTML = '';
+  if (d.sources.length) {
+    sc.style.display = 'block';
+    d.sources.forEach((s, i) => {
+      sl.innerHTML += `<div class="source-item">${esc(s.text)}<div class="source-meta">#${i+1} · ${esc(s.source)} · ${s.domain} · score ${s.score.toFixed(4)}</div></div>`;
+    });
+  } else { sc.style.display = 'none'; }
+}
+
+/* ── Ingest ───────────────────────────────── */
+document.getElementById('btn-ingest').addEventListener('click', async () => {
+  const dir = document.getElementById('ingest-dir').value.trim();
+  if (!dir) return;
+
+  const btn = document.getElementById('btn-ingest');
+  const spin = document.getElementById('i-spin');
+  const prog = document.getElementById('i-progress');
+  btn.disabled = true; spin.style.display = 'inline-block'; prog.style.display = 'block';
+  document.getElementById('ingest-result').style.display = 'none';
+
+  const body = {
+    directory: dir,
+    domain: document.getElementById('ingest-domain').value || null,
+    recreate_collection: document.getElementById('recreate-toggle').checked,
+  };
+
+  try {
+    const r = await fetch(API + '/ingest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || r.statusText); }
+    const d = await r.json();
+    document.getElementById('ingest-result').style.display = 'block';
+    document.getElementById('ingest-stats').innerHTML = `
+      <div class="stat"><div class="stat-val">${d.documents_loaded}</div><div class="stat-lbl">Documents</div></div>
+      <div class="stat"><div class="stat-val">${d.chunks_created}</div><div class="stat-lbl">Chunks</div></div>
+      <div class="stat"><div class="stat-val">${d.chunks_after_dedup}</div><div class="stat-lbl">After Dedup</div></div>
+      <div class="stat"><div class="stat-val">${d.chunks_uploaded}</div><div class="stat-lbl">Uploaded</div></div>`;
+  } catch (err) {
+    alert('Ingestion failed: ' + err.message);
+  } finally {
+    btn.disabled = false; spin.style.display = 'none'; prog.style.display = 'none';
+  }
+});
+</script>
+</body>
+</html>

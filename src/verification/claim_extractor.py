@@ -51,12 +51,19 @@ class ClaimExtractor:
             return
 
         from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
+        from src.device_utils import optimal_dtype
 
         logger.info("Loading claim extractor: {} on {}", self.model_name, self.device)
         self._tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-        self._model = AutoModelForSeq2SeqLM.from_pretrained(self.model_name)
+
+        dtype = optimal_dtype(self.device)
+        self._model = AutoModelForSeq2SeqLM.from_pretrained(
+            self.model_name,
+            torch_dtype=dtype,
+        )
         self._model.to(self.device)
         self._model.eval()
+        logger.info("Claim extractor loaded (dtype={})", dtype)
 
     def extract_claims(
         self,
@@ -106,7 +113,9 @@ class ClaimExtractor:
             truncation=True,
         ).to(self.device)
 
-        with torch.no_grad():
+        # Use mixed-precision autocast on CUDA for faster inference
+        autocast_device = "cuda" if "cuda" in str(self.device) else "cpu"
+        with torch.no_grad(), torch.amp.autocast(device_type=autocast_device, enabled="cuda" in str(self.device)):
             outputs = self._model.generate(
                 **inputs,
                 max_new_tokens=256,

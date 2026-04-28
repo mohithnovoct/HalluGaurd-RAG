@@ -8,12 +8,14 @@ Endpoints: /query, /ingest, /health, /metrics
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from loguru import logger
 
 from src.config import settings
@@ -89,6 +91,8 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+_DEMO_DIR = Path(__file__).resolve().parent.parent.parent / "demo"
 
 app.add_middleware(
     CORSMiddleware,
@@ -359,6 +363,15 @@ async def ingest(request: IngestRequest):
     except Exception as e:
         logger.error("Ingestion failed: {}", str(e))
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/", include_in_schema=False)
+async def serve_demo_ui():
+    """Serve the demo web interface."""
+    return FileResponse(_DEMO_DIR / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=str(_DEMO_DIR)), name="demo-static")
 
 
 @app.get("/metrics")
